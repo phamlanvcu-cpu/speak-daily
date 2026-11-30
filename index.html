@@ -510,16 +510,42 @@ const IC={
  x:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>'};
 
 /* speech out */
-let VOICE=null,VOICE2=null;
-function pickVoice(){if(!("speechSynthesis" in window))return;const vs=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang));VOICE=vs.find(v=>/en[-_]US/i.test(v.lang)&&/natural|google|samantha|aria|jenny/i.test(v.name))||vs.find(v=>/en[-_]US/i.test(v.lang))||vs[0]||null;
-  VOICE2=vs.find(v=>v!==VOICE&&/en[-_]GB/i.test(v.lang))||vs.find(v=>v!==VOICE&&/en[-_](US|AU)/i.test(v.lang))||VOICE}
+let VOICE=null,VOICE2=null,VOICES=[];
+/* chấm điểm độ "người thật" của giọng máy: giọng neural/online > enhanced > thường; loại giọng robot/đồ chơi */
+const BADV=/espeak|compact|albert|bad news|bahh|bells|boing|bubbles|cellos|fred|good news|jester|junior|kathy|organ|ralph|superstar|trinoids|whisper|wobble|zarvox|hysterical|deranged|pipe organ|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley/i;
+function vScore(v){const n=v.name;let s=0;
+  if(/natural/i.test(n))s+=100;if(/online/i.test(n))s+=40;if(/neural/i.test(n))s+=90;if(/premium/i.test(n))s+=85;if(/enhanced/i.test(n))s+=70;if(/siri/i.test(n))s+=60;
+  if(/google/i.test(n))s+=55;if(/\b(ava|samantha|allison|evan|zoe|nathan|aria|jenny|guy|sonia|ryan|libby|michelle|christopher|eric|emma|brian|andrew|serena|daniel|karen|moira|tessa)\b/i.test(n))s+=20;
+  if(v.localService===false)s+=8;if(/en[-_]US/i.test(v.lang))s+=6;else if(/en[-_]GB/i.test(v.lang))s+=4;
+  if(BADV.test(n))s-=300;return s}
+function vLabel(v){const acc=/GB/i.test(v.lang)?"Anh":/AU/i.test(v.lang)?"Úc":/US/i.test(v.lang)?"Mỹ":/IN/i.test(v.lang)?"Ấn":/CA/i.test(v.lang)?"Canada":v.lang;const q=vScore(v);return v.name.replace(/Microsoft |Google |\(.*?\)| - English.*$/g,"").trim()+" · "+acc+(q>=60?" · ★ tự nhiên":"")}
+function pickVoice(){if(!("speechSynthesis" in window))return;
+  VOICES=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang)&&!BADV.test(v.name)).sort((x,y)=>vScore(y)-vScore(x));
+  let st={};try{st=S.set||{}}catch(e){}
+  VOICE=VOICES.find(v=>v.name===st.voice)||VOICES[0]||null;
+  VOICE2=VOICES.find(v=>v.name===st.voice2)||VOICES.find(v=>v!==VOICE&&vScore(v)>=40&&v.lang!==(VOICE&&VOICE.lang))||VOICES.find(v=>v!==VOICE)||VOICE;
+  try{if(view==="settings"&&$("#vsel")&&!$("#vsel").options.length)renderSettings()}catch(e){}}
 if("speechSynthesis" in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
+/* Giọng Claude (neural, rất tự nhiên) dùng khi có — chỉ trong bản Claude trên Chrome/máy tính */
+const CVOICES=[["buttery","Buttery · ấm, chậm rãi"],["airy","Airy · nhẹ, trẻ trung"],["glassy","Glassy · rõ, sáng"],["rounded","Rounded · tròn, trầm"]];
+function useClaude(){const e=(S.set&&S.set.engine)||"auto";return !!TTSCAP&&e!=="device"}
+function devSpeak(text,slow,opt){
+  if(!("speechSynthesis" in window)){opt.onend&&opt.onend();return}
+  if(!opt.queue)speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang="en-US";const v=opt.alt?(VOICE2||VOICE):VOICE;if(v){u.voice=v;u.lang=v.lang}
+  u.rate=slow?0.65:S.set.rate;u.pitch=1;if(opt.onend)u.onend=opt.onend;speechSynthesis.speak(u)}
 /* opt: {alt: giọng đối tác, queue: nối tiếp không ngắt, onend} */
 function speak(text,slow,opt){
-  opt=opt||{};text=plain(text).replace(/[↗↘]/g,"").trim();
-  if("speechSynthesis" in window && (VOICE||speechSynthesis.getVoices().length||!TTSCAP)){
-    if(!opt.queue)speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang="en-US";const v=opt.alt?(VOICE2||VOICE):VOICE;if(v){u.voice=v;u.lang=v.lang}u.rate=slow?0.6:S.set.rate;if(opt.onend)u.onend=opt.onend;speechSynthesis.speak(u);return}
-  if(TTSCAP){TTSCAP.speak(text,{language:"en",voice:opt.alt?"airy":"buttery",rate:slow?0.7:Math.max(0.7,S.set.rate)}).then(()=>opt.onend&&opt.onend()).catch(()=>{})}
+  opt=opt||{};text=plain(text).replace(/[↗↘]/g,"").trim();if(!text)return;
+  if(useClaude()){
+    const voice=opt.alt?(S.set.cv2||"airy"):(S.set.cv||"buttery");
+    const line={text,voice,language:"en",rate:slow?0.7:Math.min(1.5,Math.max(0.7,S.set.rate))};
+    let p;try{p=(opt.queue&&TTSCAP.add)?TTSCAP.add([line]):TTSCAP.speak([line])}catch(e){p=Promise.reject(e)}
+    p.then(()=>opt.onend&&opt.onend()).catch(e=>{const c=e&&e.code;
+      if(c==="stopped"||c==="invalid_argument")return;
+      if(c==="not_granted"){if(!window._ttsWarned){window._ttsWarned=1;toast("Giọng Claude đang tắt. Vào Cài đặt chọn “Giọng có sẵn trên máy”.")}return}
+      devSpeak(text,slow,opt)});
+    return}
+  devSpeak(text,slow,opt);
 }
 function hush(){try{if("speechSynthesis" in window)speechSynthesis.cancel();if(TTSCAP)TTSCAP.stop()}catch(e){} if(stopMic)stopMic()}
 /* speech in */
@@ -910,10 +936,7 @@ function bindEx(u,it){
   $("#selfno")&&($("#selfno").onclick=()=>grade(u,it,false,true));
 }
 function rerenderEx(u,it){$("#ex").innerHTML=exHtml(u,it);bindEx(u,it)}
-function playAll(list){
-  if(!("speechSynthesis" in window)){speak(list.join(". "));return}
-  speechSynthesis.cancel();list.forEach(t=>{const x=new SpeechSynthesisUtterance(t);x.lang="en-US";if(VOICE)x.voice=VOICE;x.rate=S.set.rate;speechSynthesis.speak(x)});
-}
+function playAll(list){hush();list.forEach((t,k)=>speak(t,false,{queue:k>0}))}
 function grade(u,it,ok,self){
   if(u.answered)return;u.answered=true;u.ok=ok;u.self=!!self;SS.tot++;
   if(stopMic)stopMic();
@@ -1315,7 +1338,18 @@ function renderSettings(){
   <div class="card"><div class="row between"><label for="rate"><h3>Tốc độ đọc</h3></label><strong id="ratev">${S.set.rate.toFixed(2)}×</strong></div>
    <input type="range" id="rate" min="0.6" max="1.2" step="0.05" value="${S.set.rate}">
    <button class="btn sm" id="test">${IC.spk} Nghe thử</button>
-   <p class="small muted">Giọng đọc: ${esc(VOICE?VOICE.name:"giọng mặc định của máy")}. Nhận giọng nói: ${micOK()?"có":"không có trên trình duyệt này (bài nói sẽ tự chấm)"}.</p></div>
+   <p class="small muted">Nhận giọng nói: ${micOK()?"có":"không có trên trình duyệt này (bài nói sẽ tự chấm)"}.</p></div>
+  <div class="card"><h3>Giọng đọc bản ngữ</h3>
+   ${TTSCAP?`<label class="row small"><input type="radio" name="eng" value="auto" ${useClaude()?"checked":""}> Giọng Claude (người thật, tự nhiên nhất)</label>
+   <label class="row small"><input type="radio" name="eng" value="device" ${useClaude()?"":"checked"}> Giọng có sẵn trên máy</label>`:""}
+   <div id="cvbox" ${useClaude()?"":"hidden"}>
+    <label class="small" for="cvsel">Giọng chính</label><select id="cvsel" class="inp">${CVOICES.map(([k,l])=>`<option value="${k}" ${(S.set.cv||"buttery")===k?"selected":""}>${l}</option>`).join("")}</select>
+    <label class="small" for="cv2sel">Giọng người đối thoại</label><select id="cv2sel" class="inp">${CVOICES.map(([k,l])=>`<option value="${k}" ${(S.set.cv2||"airy")===k?"selected":""}>${l}</option>`).join("")}</select></div>
+   <div id="dvbox" ${useClaude()?"hidden":""}>
+    <label class="small" for="vsel">Giọng chính</label><select id="vsel" class="inp">${VOICES.map(v=>`<option value="${esc(v.name)}" ${VOICE===v?"selected":""}>${esc(vLabel(v))}</option>`).join("")}</select>
+    <label class="small" for="v2sel">Giọng người đối thoại</label><select id="v2sel" class="inp">${VOICES.map(v=>`<option value="${esc(v.name)}" ${VOICE2===v?"selected":""}>${esc(vLabel(v))}</option>`).join("")}</select>
+    ${VOICES.length&&vScore(VOICES[0])>=60?"":`<p class="small muted">Máy chưa có giọng đọc tự nhiên. Tải thêm miễn phí:<br>• iPhone: Cài đặt › Trợ năng › Nội dung được đọc › Giọng nói › English › tải giọng có chữ <b>Premium</b> hoặc <b>Enhanced</b> (Ava, Zoe, Evan…), rồi mở lại app.<br>• Android: Cài đặt › Hỗ trợ tiếp cận › Chuyển văn bản thành giọng nói › chọn <b>Google</b> › tải tiếng Anh (Mỹ). Mở app bằng Chrome.<br>• Máy tính: mở bằng <b>Microsoft Edge</b> để có giọng Aria, Jenny (Natural) rất giống người.</p>`}</div>
+   <div class="row"><button class="btn sm" id="vtest1">${IC.spk} Nghe giọng chính</button><button class="btn sm" id="vtest2">${IC.spk} Nghe giọng đối thoại</button></div></div>
   <div class="card"><h3>Cách học trong app</h3>
    <p class="small">Mỗi từ hoặc mẫu câu có nhiều văn cảnh. Mỗi lần gặp lại, app dùng văn cảnh khác và dạng bài khó hơn: chọn nghĩa, điền chỗ trống, xếp câu, gõ, nghe chép, dịch, nói.</p>
    <p class="small">Đúng thì mục được lên một bậc và quay lại sau 1, 2, 4, 7, 15, 30, 60 ngày. Sai thì quay lại ngay trong buổi học và hạ một bậc.</p>
@@ -1329,6 +1363,11 @@ function renderSettings(){
   $("#auto").onchange=e=>{S.set.auto=e.target.checked;save()};
   $("#rate").oninput=e=>{S.set.rate=+e.target.value;$("#ratev").textContent=S.set.rate.toFixed(2)+"×"};$("#rate").onchange=save;
   $("#test").onclick=()=>speak("Could you please send me the quotation by Friday?");
+  document.querySelectorAll('input[name=eng]').forEach(r=>r.onchange=()=>{S.set.engine=r.value;save();hush();renderSettings()});
+  const sv=(id,k)=>{const e=$(id);if(e)e.onchange=()=>{S.set[k]=e.value;save();pickVoice();speak(k.endsWith("2")?"Sure, let me check that for you.":"Could you please send me the quotation by Friday?",false,{alt:k.endsWith("2")})}};
+  sv("#cvsel","cv");sv("#cv2sel","cv2");sv("#vsel","voice");sv("#v2sel","voice2");
+  $("#vtest1").onclick=()=>speak("Hi, thanks for calling. How can I help you today?");
+  $("#vtest2").onclick=()=>speak("Sure, let me check that for you. It should arrive next Tuesday.",false,{alt:true});
   $("#exp").onclick=()=>{const b=$("#bk");b.hidden=false;b.value=btoa(unescape(encodeURIComponent(JSON.stringify(S))));b.select();toast("Đã tạo mã. Sao chép và lưu lại.")};
   $("#imp").onclick=()=>{const b=$("#bk");b.hidden=false;b.value="";b.placeholder="Dán mã sao lưu vào đây";$("#impgo").hidden=false;b.focus()};
   $("#impgo").onclick=()=>{try{const o=JSON.parse(decodeURIComponent(escape(atob($("#bk").value.trim()))));if(!o||!o.p)throw 0;S=Object.assign(blank(),o);applyExtra();save();toast("Đã khôi phục");renderSettings()}catch(e){toast("Mã không hợp lệ")}};
@@ -1338,8 +1377,8 @@ function renderSettings(){
 applyExtra();
 render();
 initCaps();
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202611301352').catch(()=>{});
-const SD_VER='202611301352';
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202611301400').catch(()=>{});
+const SD_VER='202611301400';
 function sdCheckUpdate(){if(!navigator.onLine)return;fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{v=v.trim();if(v&&v!==SD_VER&&!['session','dlg','pron'].includes(typeof view!=='undefined'?view:'')){try{save&&save()}catch(e){}try{navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(g=>g&&g.update())}catch(e){}location.reload()}}).catch(()=>{})}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sdCheckUpdate()});
 setTimeout(sdCheckUpdate,3000);
