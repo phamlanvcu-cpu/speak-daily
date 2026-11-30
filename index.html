@@ -1338,7 +1338,11 @@ function renderSettings(){
 applyExtra();
 render();
 initCaps();
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202611301053').catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202611301352').catch(()=>{});
+const SD_VER='202611301352';
+function sdCheckUpdate(){if(!navigator.onLine)return;fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{v=v.trim();if(v&&v!==SD_VER&&!['session','dlg','pron'].includes(typeof view!=='undefined'?view:'')){try{save&&save()}catch(e){}try{navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(g=>g&&g.update())}catch(e){}location.reload()}}).catch(()=>{})}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sdCheckUpdate()});
+setTimeout(sdCheckUpdate,3000);
 </script>
 
 </body></html>
