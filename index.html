@@ -518,16 +518,20 @@ function vScore(v){const n=v.name;let s=0;
   if(/google/i.test(n))s+=55;if(/\b(ava|samantha|allison|evan|zoe|nathan|aria|jenny|guy|sonia|ryan|libby|michelle|christopher|eric|emma|brian|andrew|serena|daniel|karen|moira|tessa)\b/i.test(n))s+=20;
   if(v.localService===false)s+=8;if(/en[-_]US/i.test(v.lang))s+=6;else if(/en[-_]GB/i.test(v.lang))s+=4;
   if(BADV.test(n))s-=300;return s}
-function vLabel(v){const acc=/GB/i.test(v.lang)?"Anh":/AU/i.test(v.lang)?"Úc":/US/i.test(v.lang)?"Mỹ":/IN/i.test(v.lang)?"Ấn":/CA/i.test(v.lang)?"Canada":v.lang;const q=vScore(v);return v.name.replace(/Microsoft |Google |\(.*?\)| - English.*$/g,"").trim()+" · "+acc+(q>=60?" · ★ tự nhiên":"")}
+const FEM=/\b(aria|jenny|ava|samantha|zoe|allison|susan|karen|moira|tessa|serena|libby|sonia|michelle|emma|nicky|joanna|kendra|kimberly|salli|ivy|amy|olivia|natasha|clara|catherine|hazel|zira|heera|veena|fiona|victoria|kate|stephanie|martha|ashley|cora|elizabeth|jane|nancy|sara|neerja|leah|isla|maisie|hollie|abbi|bella|amber|evelyn|jessa|monica|aoede|kore|leda|zephyr)\b/i;
+const MAL=/\b(david|mark|guy|ryan|evan|nathan|daniel|alex|fred|tom|aaron|christopher|eric|brian|andrew|thomas|george|james|william|liam|oliver|arthur|rishi|gordon|lee|reed|ralph|albert|junior|eddy|rocko|grandpa|matthew|joey|justin|kevin|russell|brandon|roger|steffan|davis|tony|jason|ethan|noah|elliot|alfie|connor|mitchell|prabhat|ravi|aditya|puck|charon|fenrir|orus)\b/i;
+function vSex(v){const n=v.name;if(/female/i.test(n))return "f";if(/\bmale\b/i.test(n)||MAL.test(n))return "m";if(FEM.test(n))return "f";return "?"}
+function vLabel(v){const acc=/GB/i.test(v.lang)?"Anh":/AU/i.test(v.lang)?"Úc":/US/i.test(v.lang)?"Mỹ":/IN/i.test(v.lang)?"Ấn":/CA/i.test(v.lang)?"Canada":v.lang;const q=vScore(v),sx=vSex(v);return v.name.replace(/Microsoft |Google |\(.*?\)| - English.*$/g,"").trim()+" · "+(sx==="f"?"nữ · ":sx==="m"?"nam · ":"")+acc+(q>=60?" · ★ tự nhiên":"")}
 function pickVoice(){if(!("speechSynthesis" in window))return;
-  VOICES=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang)&&!BADV.test(v.name)).sort((x,y)=>vScore(y)-vScore(x));
   let st={};try{st=S.set||{}}catch(e){}
+  const want=st.sex||"f",gs=v=>vScore(v)+(vSex(v)===want?150:vSex(v)==="?"?0:-150);
+  VOICES=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang)&&!BADV.test(v.name)).sort((x,y)=>gs(y)-gs(x));
   VOICE=VOICES.find(v=>v.name===st.voice)||VOICES[0]||null;
-  VOICE2=VOICES.find(v=>v.name===st.voice2)||VOICES.find(v=>v!==VOICE&&vScore(v)>=40&&v.lang!==(VOICE&&VOICE.lang))||VOICES.find(v=>v!==VOICE)||VOICE;
+  VOICE2=VOICES.find(v=>v.name===st.voice2)||VOICES.find(v=>v!==VOICE&&vSex(v)===want&&vScore(v)>=40)||VOICES.find(v=>v!==VOICE&&vScore(v)>=40&&v.lang!==(VOICE&&VOICE.lang))||VOICES.find(v=>v!==VOICE)||VOICE;
   try{if(view==="settings"&&$("#vsel")&&!$("#vsel").options.length)renderSettings()}catch(e){}}
 if("speechSynthesis" in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 /* Giọng Claude (neural, rất tự nhiên) dùng khi có — chỉ trong bản Claude trên Chrome/máy tính */
-const CVOICES=[["buttery","Buttery · ấm, chậm rãi"],["airy","Airy · nhẹ, trẻ trung"],["glassy","Glassy · rõ, sáng"],["rounded","Rounded · tròn, trầm"]];
+const CVOICES=[["airy","Airy · nhẹ, trong"],["glassy","Glassy · rõ, sáng"],["buttery","Buttery · ấm, chậm rãi"],["rounded","Rounded · tròn, trầm"]];
 function useClaude(){const e=(S.set&&S.set.engine)||"auto";return !!TTSCAP&&e!=="device"}
 function devSpeak(text,slow,opt){
   if(!("speechSynthesis" in window)){opt.onend&&opt.onend();return}
@@ -537,7 +541,7 @@ function devSpeak(text,slow,opt){
 function speak(text,slow,opt){
   opt=opt||{};text=plain(text).replace(/[↗↘]/g,"").trim();if(!text)return;
   if(useClaude()){
-    const voice=opt.alt?(S.set.cv2||"airy"):(S.set.cv||"buttery");
+    const voice=opt.alt?(S.set.cv2||"glassy"):(S.set.cv||"airy");
     const line={text,voice,language:"en",rate:slow?0.7:Math.min(1.5,Math.max(0.7,S.set.rate))};
     let p;try{p=(opt.queue&&TTSCAP.add)?TTSCAP.add([line]):TTSCAP.speak([line])}catch(e){p=Promise.reject(e)}
     p.then(()=>opt.onend&&opt.onend()).catch(e=>{const c=e&&e.code;
@@ -1340,11 +1344,12 @@ function renderSettings(){
    <button class="btn sm" id="test">${IC.spk} Nghe thử</button>
    <p class="small muted">Nhận giọng nói: ${micOK()?"có":"không có trên trình duyệt này (bài nói sẽ tự chấm)"}.</p></div>
   <div class="card"><h3>Giọng đọc bản ngữ</h3>
+   <div class="row small">Ưu tiên giọng: <label class="row"><input type="radio" name="sex" value="f" ${(S.set.sex||"f")==="f"?"checked":""}> Nữ</label><label class="row"><input type="radio" name="sex" value="m" ${S.set.sex==="m"?"checked":""}> Nam</label></div>
    ${TTSCAP?`<label class="row small"><input type="radio" name="eng" value="auto" ${useClaude()?"checked":""}> Giọng Claude (người thật, tự nhiên nhất)</label>
    <label class="row small"><input type="radio" name="eng" value="device" ${useClaude()?"":"checked"}> Giọng có sẵn trên máy</label>`:""}
    <div id="cvbox" ${useClaude()?"":"hidden"}>
-    <label class="small" for="cvsel">Giọng chính</label><select id="cvsel" class="inp">${CVOICES.map(([k,l])=>`<option value="${k}" ${(S.set.cv||"buttery")===k?"selected":""}>${l}</option>`).join("")}</select>
-    <label class="small" for="cv2sel">Giọng người đối thoại</label><select id="cv2sel" class="inp">${CVOICES.map(([k,l])=>`<option value="${k}" ${(S.set.cv2||"airy")===k?"selected":""}>${l}</option>`).join("")}</select></div>
+    <label class="small" for="cvsel">Giọng chính</label><select id="cvsel" class="inp">${CVOICES.map(([k,l])=>`<option value="${k}" ${(S.set.cv||"airy")===k?"selected":""}>${l}</option>`).join("")}</select>
+    <label class="small" for="cv2sel">Giọng người đối thoại</label><select id="cv2sel" class="inp">${CVOICES.map(([k,l])=>`<option value="${k}" ${(S.set.cv2||"glassy")===k?"selected":""}>${l}</option>`).join("")}</select></div>
    <div id="dvbox" ${useClaude()?"hidden":""}>
     <label class="small" for="vsel">Giọng chính</label><select id="vsel" class="inp">${VOICES.map(v=>`<option value="${esc(v.name)}" ${VOICE===v?"selected":""}>${esc(vLabel(v))}</option>`).join("")}</select>
     <label class="small" for="v2sel">Giọng người đối thoại</label><select id="v2sel" class="inp">${VOICES.map(v=>`<option value="${esc(v.name)}" ${VOICE2===v?"selected":""}>${esc(vLabel(v))}</option>`).join("")}</select>
@@ -1363,6 +1368,7 @@ function renderSettings(){
   $("#auto").onchange=e=>{S.set.auto=e.target.checked;save()};
   $("#rate").oninput=e=>{S.set.rate=+e.target.value;$("#ratev").textContent=S.set.rate.toFixed(2)+"×"};$("#rate").onchange=save;
   $("#test").onclick=()=>speak("Could you please send me the quotation by Friday?");
+  document.querySelectorAll('input[name=sex]').forEach(r=>r.onchange=()=>{S.set.sex=r.value;delete S.set.voice;delete S.set.voice2;save();pickVoice();renderSettings();speak("Hi, thanks for calling. How can I help you today?")});
   document.querySelectorAll('input[name=eng]').forEach(r=>r.onchange=()=>{S.set.engine=r.value;save();hush();renderSettings()});
   const sv=(id,k)=>{const e=$(id);if(e)e.onchange=()=>{S.set[k]=e.value;save();pickVoice();speak(k.endsWith("2")?"Sure, let me check that for you.":"Could you please send me the quotation by Friday?",false,{alt:k.endsWith("2")})}};
   sv("#cvsel","cv");sv("#cv2sel","cv2");sv("#vsel","voice");sv("#v2sel","voice2");
@@ -1377,8 +1383,8 @@ function renderSettings(){
 applyExtra();
 render();
 initCaps();
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202611301400').catch(()=>{});
-const SD_VER='202611301400';
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202611301442').catch(()=>{});
+const SD_VER='202611301442';
 function sdCheckUpdate(){if(!navigator.onLine)return;fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{v=v.trim();if(v&&v!==SD_VER&&!['session','dlg','pron'].includes(typeof view!=='undefined'?view:'')){try{save&&save()}catch(e){}try{navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(g=>g&&g.update())}catch(e){}location.reload()}}).catch(()=>{})}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sdCheckUpdate()});
 setTimeout(sdCheckUpdate,3000);
