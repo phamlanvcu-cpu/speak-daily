@@ -476,7 +476,7 @@ async function initCaps(){
     if(snap.exists){
       const r=snap.data()||{};
       if(r.json && (r.upd||0)>(S.upd||0)){
-        S=Object.assign(blank(),JSON.parse(r.json));applyExtra();
+        S=Object.assign(blank(),JSON.parse(r.json));seedPresets();applyExtra();
         try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}
         if(["home","path","speak","settings"].includes(view)) render();
         setSync("Đã đồng bộ");
@@ -592,7 +592,7 @@ function newCandidates(){
   const cu=S.units.find(u=>u.id===S.cur);
   const order=[];
   if(cu) order.push(...cu.items.map(id=>S.custom[id]));
-  const rel=S.focus||(cu&&cu.topic);
+  const rel=S.focus||(cu&&cu.topic);const ru=reviewUnit();if(ru)order.push(...ru.items.map(id=>S.custom[id]));
   if(rel) order.push(...BUILT.filter(b=>b.t===rel));
   S.units.forEach(u=>{if(u!==cu) order.push(...u.items.map(id=>S.custom[id]))});
   order.push(...BUILT);
@@ -637,33 +637,61 @@ function renderHome(){
     <div class="row"><button class="btn primary sm" id="goDlg">Đóng vai ngay</button><button class="btn sm" id="goSpk">Phát âm${SAMPLE?" & trò chuyện AI":""}</button></div>
   </div>
   <div class="card">
-    <div class="row between"><h3>Lộ trình hiện tại</h3><button class="btn ghost sm" id="toPath">Mở lộ trình</button></div>
-    ${cu?unitSummary(cu):`<p class="small muted">Chưa có bài SpeakWell nào. Học xong bài nào trên SpeakWell, thêm bài đó vào đây để app luyện theo đúng lộ trình của bạn.</p><button class="btn block" id="addU">+ Thêm bài vừa học</button>`}
+    <div class="row between"><h3>Lộ trình SpeakWell</h3><button class="btn ghost sm" id="toPath">Mở lộ trình</button></div>
+    ${cu?unitSummary(cu)+planLine():`<p class="small muted">Chưa có bài SpeakWell nào. Học xong bài nào trên SpeakWell, thêm bài đó vào đây để app luyện theo đúng lộ trình của bạn.</p><button class="btn block" id="addU">+ Thêm bài vừa học</button>`}
   </div>
   ${weak?`<div class="card"><div class="row between"><div><h3>Câu hay sai</h3><p class="small muted">${weak} mục từng bị sai. Luyện riêng 5 phút.</p></div><button class="btn sm" id="weak">Luyện</button></div></div>`:""}`;
   $("#start")&&($("#start").onclick=()=>startSession(h?"extra":"daily"));
   $("#toPath").onclick=()=>go("path");
+  $("#goCur")&&($("#goCur").onclick=()=>startSession("unit",curUnit()));
+  $("#goRev")&&($("#goRev").onclick=()=>startSession("unit",reviewUnit()));
   $("#addU")&&($("#addU").onclick=()=>{addDraft=null;go("addunit")});
   $("#weak")&&($("#weak").onclick=()=>startSession("weak"));
   $("#goDlg").onclick=()=>startDlg(nextDialog().id);
   $("#goSpk").onclick=()=>go("speak");
 }
+function planLine(){
+  const cu=curUnit(),ru=reviewUnit();if(!cu)return"";
+  const prevN=S.units.filter(u=>u!==cu&&u.items.length).length;
+  return `<div class="plan small">${ru?`Hôm nay ôn lại: <b>${esc(topicLabel(ru))}</b> · ngày mai chuyển sang topic trước đó.`:prevN?`Hôm nay tập trung bài mới. Từ ngày mai app xoay vòng ôn lại ${prevN} topic trước.`:`Thêm các topic đã học trước đó để app xoay vòng ôn lại.`}</div>
+  <div class="row"><button class="btn primary sm" id="goCur">Luyện ${esc(unitNo(cu)?"Topic "+unitNo(cu):"bài mới")}</button>${ru?`<button class="btn sm" id="goRev">Ôn ${esc(unitNo(ru)?"Topic "+unitNo(ru):ru.name)}</button>`:""}</div>`}
 function unitSummary(u){
   const its=u.items.map(id=>S.custom[id]).filter(Boolean);const lv=its.map(i=>(S.p[i.id]||{}).l||0);
   const pct=its.length?Math.round(lv.reduce((a,b)=>a+Math.min(b,4),0)/(its.length*4)*100):0;
-  return `<div class="stack"><div class="row between"><b>${esc(u.name)}</b><span class="badge-cur">Đang học</span></div>
+  return `<div class="stack"><div class="row between"><b>${esc(topicLabel(u))}</b><span class="badge-cur">Đang học</span></div>
   <div class="bar"><i style="width:${pct}%"></i></div><span class="small muted">${its.length} mục · chắc ${pct}%${u.topic?" · mở rộng: "+esc(topicName(u.topic)):""}</span></div>`;
 }
+
+/* ============ SPEAKWELL TOPIC PLAN ============ */
+/* Bài nạp sẵn theo khoá SpeakWell: {no, name, topic, items:[[kind,en,vi,[[ctx,vi,tag],...]],...]} */
+const PRESET_UNITS=[];
+function seedPresets(){let ch=false;
+  PRESET_UNITS.forEach(u=>{const uid="sw"+u.no;if(S.units.some(x=>x.id===uid)||S.units.some(x=>unitNo(x)===u.no))return;
+    const ids=u.items.map((it,i)=>{const id=uid+"-"+i;S.custom[id]={id,t:uid,unit:uid,k:it[0],en:it[1],vi:it[2],ctx:it[3]};return id});
+    S.units.push({id:uid,no:u.no,name:u.name,topic:u.topic||null,items:ids,created:u.day!=null?u.day:today()});ch=true});
+  if(ch){const top=S.units.slice().sort((a,b)=>(unitNo(b)||0)-(unitNo(a)||0))[0];if(top&&!S.cur)S.cur=top.id}
+  return ch}
+function unitNo(u){if(!u)return null;if(u.no)return +u.no;const m=String(u.name||"").match(/(?:topic|unit|bài|chủ đề)\s*(\d+)/i);return m?+m[1]:null}
+function curUnit(){return S.units.find(u=>u.id===S.cur)||null}
+/* Hôm nay ôn topic nào: ngày học topic mới thì chỉ học topic mới; các ngày sau xoay vòng N-1, N-2, … 1 rồi lặp lại */
+function reviewUnit(){
+  const cu=curUnit();if(!cu)return null;const n=unitNo(cu);
+  const prev=S.units.filter(u=>u!==cu&&u.items.length&&(n==null||unitNo(u)==null||unitNo(u)<n)).sort((a,b)=>(unitNo(b)||0)-(unitNo(a)||0));
+  if(!prev.length)return null;
+  const start=S.curSince!=null?S.curSince:(cu.created||today());const k=today()-start;
+  if(k<=0)return null;
+  return prev[(k-1)%prev.length]}
+function topicLabel(u){const n=unitNo(u);return (n&&!/topic\s*\d/i.test(u.name)?"Topic "+n+" · ":"")+u.name}
 
 /* ============ PATH ============ */
 let openKey=null;
 function renderPath(){
-  const units=S.units.map(u=>{
+  const units=S.units.slice().sort((a,b)=>(unitNo(b)||0)-(unitNo(a)||0)).map(u=>{
     const its=u.items.map(id=>S.custom[id]).filter(Boolean);
     const pct=its.length?Math.round(its.reduce((a,i)=>a+Math.min((S.p[i.id]||{}).l||0,4),0)/(its.length*4)*100):0;
     const open=openKey==="u:"+u.id;
     return `<div class="topic"><button data-open="u:${esc(u.id)}" aria-expanded="${open}">
-      <div class="row between"><h3>${esc(u.name)}</h3>${S.cur===u.id?'<span class="badge-cur">Đang học</span>':""}</div>
+      <div class="row between"><h3>${esc(topicLabel(u))}</h3>${S.cur===u.id?'<span class="badge-cur">Đang học</span>':(reviewUnit()===u?'<span class="chip">Ôn hôm nay</span>':"")}</div>
       <div class="bar"><i style="width:${pct}%"></i></div><span class="small muted">${its.length} mục · chắc ${pct}%</span></button>
       ${open?`<div class="body"><div class="row">${S.cur!==u.id?`<button class="btn sm primary" data-cur="${esc(u.id)}">Học bài này</button>`:""}<button class="btn sm" data-delu="${esc(u.id)}">Xoá bài</button></div>${itemList(its)}</div>`:""}</div>`}).join("");
   const topics=TOPICS.map(t=>{
@@ -683,7 +711,7 @@ function renderPath(){
   ${topics}`;
   $("#addU").onclick=()=>{addDraft=null;go("addunit")};
   $("#main").querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{openKey=openKey===b.dataset.open?null:b.dataset.open;renderPath()});
-  $("#main").querySelectorAll("[data-cur]").forEach(b=>b.onclick=()=>{S.cur=b.dataset.cur;save();toast("Đã đặt làm bài đang học");renderPath()});
+  $("#main").querySelectorAll("[data-cur]").forEach(b=>b.onclick=()=>{S.cur=b.dataset.cur;S.curSince=today();save();toast("Đã đặt làm bài đang học");renderPath()});
   $("#main").querySelectorAll("[data-focus]").forEach(b=>b.onclick=()=>{S.focus=S.focus===b.dataset.focus?null:b.dataset.focus;save();renderPath()});
   $("#main").querySelectorAll("[data-delu]").forEach(b=>{let armed=false;b.onclick=()=>{if(!armed){armed=true;b.textContent="Bấm lần nữa để xoá";return}const u=S.units.find(x=>x.id===b.dataset.delu);u.items.forEach(id=>{delete S.custom[id];delete S.p[id]});S.units=S.units.filter(x=>x!==u);if(S.cur===u.id)S.cur=S.units[0]?S.units[0].id:null;save();renderPath()}});
   $("#main").querySelectorAll("[data-say]").forEach(b=>b.onclick=()=>speak(itemById(b.dataset.say).ctx[0][0]));
@@ -725,8 +753,10 @@ function renderAddUnit(){
   <div class="row between"><h1>Thêm bài vừa học</h1><button class="icon-btn" id="close" aria-label="Đóng">${IC.x}</button></div>
   ${addDraft?draftView():`
   <div class="card">
+    <label class="label" for="uno">Topic số</label>
+    <input type="text" inputmode="numeric" id="uno" value="${Math.max(0,...S.units.map(u=>unitNo(u)||0))+1}">
     <label class="label" for="uname">Tên bài (như trên SpeakWell)</label>
-    <input type="text" id="uname" placeholder="Ví dụ: Unit 5 – Daily routines">
+    <input type="text" id="uname" placeholder="Ví dụ: Topic 16 – Travel plans">
     <label class="label" for="utext">Nội dung bài học</label>
     <textarea id="utext" placeholder="${canAI?"Dán từ vựng, mẫu câu, đoạn hội thoại… Không cần định dạng.":"Mỗi dòng một mục:  tiếng Anh | nghĩa | câu ví dụ (tuỳ chọn)"}"></textarea>
     ${canAI&&SAMPLE_IMG?`<label class="label" for="uimg">Hoặc ảnh chụp màn hình bài học</label><input type="file" id="uimg" accept="image/*" multiple><div class="thumbs" id="thumbs"></div>`:""}
@@ -743,11 +773,11 @@ function renderAddUnit(){
     const items=lines.map(l=>{const [en,vi,ex]=l.split("|").map(x=>(x||"").trim());if(!en)return null;
       const ctx=ex?cleanCtx([[ex,"","Ví dụ"]],en):[];return {k:/[?.]|\.\.\./.test(en)&&en.split(" ").length>2?"p":"w",en,vi:vi||"",ctx:ctx.length?ctx:[["{"+en+"}",vi||"","Từ vựng"]]}}).filter(Boolean);
     if(!items.length){toast("Chưa có dòng nào hợp lệ");return}
-    addDraft={name:$("#uname").value.trim()||"Bài "+(S.units.length+1),topic:null,items};renderAddUnit();
+    addDraft={no:parseInt($("#uno").value)||null,name:$("#uname").value.trim()||"Bài "+(S.units.length+1),topic:null,items};renderAddUnit();
   };
 }
 async function genUnit(){
-  if(addBusy)return;const txt=$("#utext").value.trim();const name=$("#uname").value.trim();
+  if(addBusy)return;const txt=$("#utext").value.trim();const name=$("#uname").value.trim();const uno=parseInt($("#uno").value)||null;
   if(!txt&&!addImgs.length){toast("Dán nội dung bài học hoặc chọn ảnh trước");return}
   addBusy=true;const b=$("#gen");b.disabled=true;b.textContent="AI đang soạn bài… (khoảng 20–40 giây)";
   try{
@@ -763,7 +793,7 @@ Tasks:
 Return JSON only: {"unit_name":"short lesson name","topic":"key","items":[{"kind":"w or p","en":"target","vi":"Vietnamese meaning","ctx":[["sentence with {target}","Vietnamese translation","tag"]]}]}`,{images:addImgs.length?addImgs:undefined,modelTier:"default"});
     const items=(r&&Array.isArray(r.items)?r.items:[]).slice(0,20).map(x=>({k:x.kind==="p"?"p":"w",en:String(x.en||"").slice(0,80),vi:String(x.vi||"").slice(0,120),ctx:cleanCtx(x.ctx,x.en)})).filter(x=>x.en&&x.ctx.length);
     if(!items.length)throw new Error("empty");
-    addDraft={name:name||String(r.unit_name||"Bài "+(S.units.length+1)).slice(0,60),topic:TOPICS.some(t=>t.k===r.topic)?r.topic:null,items};
+    addDraft={no:uno,name:name||String(r.unit_name||"Bài "+(S.units.length+1)).slice(0,60),topic:TOPICS.some(t=>t.k===r.topic)?r.topic:null,items};
     renderAddUnit();
   }catch(e){toast(e&&e.code==="rate_limited"?"AI đang bận, thử lại sau ít phút":e&&e.code==="not_granted"?"Chưa cho phép dùng AI. Có thể lưu theo từng dòng.":"AI chưa soạn được bài. Thử lại hoặc lưu theo từng dòng.");b.disabled=false;b.textContent="Tạo bài luyện bằng AI"}
   addBusy=false;
@@ -783,7 +813,7 @@ function bindDraft(){
     if(!addDraft.items.length)return;
     const uid="u"+Date.now().toString(36);const ids=[];
     addDraft.items.forEach((it,i)=>{const id=uid+"-"+i;S.custom[id]={id,t:uid,unit:uid,k:it.k,en:it.en,vi:it.vi,ctx:it.ctx};ids.push(id)});
-    S.units.push({id:uid,name:addDraft.name,topic:addDraft.topic,items:ids,created:today()});S.cur=uid;save();
+    S.units.push({id:uid,no:addDraft.no||null,name:addDraft.name,topic:addDraft.topic,items:ids,created:today()});S.cur=uid;S.curSince=today();save();
     addDraft=null;addImgs=[];toast("Đã thêm vào lộ trình. Buổi luyện tới sẽ bắt đầu từ bài này.");go("path");
   };
 }
@@ -791,10 +821,17 @@ function bindDraft(){
 /* ============ SESSION ENGINE ============ */
 let SS=null;
 function task(id,kind,stage){return {id,kind,stage}}
-function startSession(mode){
+function startSession(mode,unit){
   const t=today();let reviews=[],fresh=[];
-  if(mode==="weak"){reviews=Object.entries(S.p).filter(([id,p])=>p.w>0&&itemById(id)).sort((a,b)=>b[1].w/(b[1].n+1)-a[1].w/(a[1].n+1)).slice(0,8).map(([id])=>itemById(id))}
-  else{reviews=dueItems().slice(0,S.set.maxReview);fresh=newCandidates().slice(0,mode==="extra"?3:S.set.newPerDay)}
+  if(mode==="unit"&&unit){
+    const its=unit.items.map(id=>S.custom[id]).filter(Boolean);
+    fresh=its.filter(i=>!S.p[i.id]).slice(0,Math.max(S.set.newPerDay,6));
+    reviews=shuffle(its.filter(i=>S.p[i.id])).slice(0,14);
+    if(!fresh.length&&!reviews.length){toast("Topic này chưa có mục nào");return}
+  }
+  else if(mode==="weak"){reviews=Object.entries(S.p).filter(([id,p])=>p.w>0&&itemById(id)).sort((a,b)=>b[1].w/(b[1].n+1)-a[1].w/(a[1].n+1)).slice(0,8).map(([id])=>itemById(id))}
+  else{reviews=dueItems().slice(0,S.set.maxReview);fresh=newCandidates().slice(0,mode==="extra"?3:S.set.newPerDay);
+    const ru=mode==="daily"&&reviewUnit();if(ru){const have=new Set(reviews.map(r=>r.id));reviews.push(...shuffle(ru.items.map(id=>S.custom[id]).filter(i=>i&&S.p[i.id]&&!have.has(i.id))).slice(0,8))}}
   reviews=shuffle(reviews);
   const q=[];const rv=reviews.slice();
   fresh.forEach(it=>{q.push(task(it.id,"learn",0));q.push(...rv.splice(0,2).map(r=>task(r.id,"ex",S.p[r.id].l)))});
@@ -1380,11 +1417,11 @@ function renderSettings(){
   let armed=false;$("#reset").onclick=()=>{if(!armed){armed=true;$("#reset").textContent="Bấm lần nữa để xác nhận";return}S.p={};S.hist={};S.streak={last:-1,n:0};save();toast("Đã xoá tiến độ");renderSettings()};
 }
 
-applyExtra();
+if(seedPresets())save();applyExtra();
 render();
 initCaps();
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202611301442').catch(()=>{});
-const SD_VER='202611301442';
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js?v=202612031048').catch(()=>{});
+const SD_VER='202612031048';
 function sdCheckUpdate(){if(!navigator.onLine)return;fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{v=v.trim();if(v&&v!==SD_VER&&!['session','dlg','pron'].includes(typeof view!=='undefined'?view:'')){try{save&&save()}catch(e){}try{navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(g=>g&&g.update())}catch(e){}location.reload()}}).catch(()=>{})}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sdCheckUpdate()});
 setTimeout(sdCheckUpdate,3000);
